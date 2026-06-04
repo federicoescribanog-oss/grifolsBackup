@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "location": {
+      "value": "westeurope"
+    },
+    "workloadName": {
+      "value": "onelake-backup"
+    },
+    "environmentName": {
+      "value": "prod"
+    },
+    "controllerCron": {
+      "value": "0 */5 * * * *"
+    },
+    "backupRetentionDays": {
+      "value": 90
+    }
+  }
+}

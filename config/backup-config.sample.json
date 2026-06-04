@@ -1,0 +1,60 @@
+{
+  "version": "1.0",
+  "jobs": [
+    {
+      "id": "finance-lakehouse-daily",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "Finance Workspace",
+        "item": "FinanceLakehouse",
+        "itemType": "Lakehouse",
+        "path": "Files/Curated",
+        "recursive": true,
+        "includePatterns": [
+          ".*"
+        ],
+        "excludePatterns": [
+          "(^|/)tmp/",
+          "(^|/)__temporary/",
+          "\\.checkpoint(/|$)"
+        ]
+      },
+      "destination": {
+        "container": "fabric-onelake-backups",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "research-lakehouse-weekly-disabled-example",
+      "enabled": false,
+      "schedule": "0 3 * * 0",
+      "source": {
+        "workspace": "Research Workspace",
+        "item": "ResearchLakehouse",
+        "itemType": "Lakehouse",
+        "path": "Files",
+        "recursive": true,
+        "excludePatterns": [
+          "(^|/)scratch/"
+        ]
+      },
+      "destination": {
+        "container": "fabric-onelake-backups",
+        "prefix": "fabric/{workspace}/{item}/weekly/{run_id}"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 4,
+        "dryRun": false
+      }
+    }
+  ]
+}

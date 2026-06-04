@@ -1,0 +1,6 @@
+azure-functions
+azure-identity
+azure-storage-blob
+azure-storage-file-datalake
+azure-data-tables
+croniter

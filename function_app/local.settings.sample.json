@@ -1,0 +1,18 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "BACKUP_CONTROLLER_CRON": "0 */5 * * * *",
+    "CONFIG_SOURCE": "file",
+    "CONFIG_FILE_PATH": "../config/backup-config.sample.json",
+    "CONFIG_BLOB_ACCOUNT_URL": "https://<config-storage-account>.blob.core.windows.net",
+    "CONFIG_CONTAINER_NAME": "onelake-backup-config",
+    "CONFIG_BLOB_NAME": "backup-config.json",
+    "TARGET_BLOB_ACCOUNT_URL": "https://<backup-storage-account>.blob.core.windows.net",
+    "STATE_TABLE_ACCOUNT_URL": "https://<state-storage-account>.table.core.windows.net",
+    "STATE_TABLE_NAME": "OneLakeBackupState",
+    "ONELAKE_ACCOUNT_URL": "https://onelake.dfs.fabric.microsoft.com",
+    "LOG_LEVEL": "INFO"
+  }
+}
