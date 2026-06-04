@@ -64,25 +64,35 @@ resource backupStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   }
 }
 
-resource configContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
   parent: backupStorage
-  name: 'default/${configContainerName}'
+  name: 'default'
+}
+
+resource configContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: configContainerName
   properties: {
     publicAccess: 'None'
   }
 }
 
 resource backupContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
-  parent: backupStorage
-  name: 'default/${backupContainerName}'
+  parent: blobService
+  name: backupContainerName
   properties: {
     publicAccess: 'None'
   }
 }
 
-resource stateTable 'Microsoft.Storage/storageAccounts/tableServices/tables@2023-05-01' = {
+resource tableService 'Microsoft.Storage/storageAccounts/tableServices@2023-05-01' = {
   parent: backupStorage
-  name: 'default/${stateTableName}'
+  name: 'default'
+}
+
+resource stateTable 'Microsoft.Storage/storageAccounts/tableServices/tables@2023-05-01' = {
+  parent: tableService
+  name: stateTableName
 }
 
 resource backupLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01' = if (backupRetentionDays > 0) {
