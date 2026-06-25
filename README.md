@@ -1,25 +1,25 @@
 # Backup de Microsoft Fabric OneLake a Azure Blob Storage
 
-Solución de referencia para respaldar contenido de Microsoft Fabric OneLake hacia Azure Blob Storage mediante código, simulando el caso operativo de abrir OneLake Explorer y copiar una carpeta a Blob Storage, pero de forma automatizada, auditable y escalable.
+Solución de referencia para respaldar contenido de Microsoft Fabric OneLake hacia Azure Blob Storage mediante código, simulando el caso operativo de abrir OneLake Explorer, entrar en un workspace y copiar todas las carpetas visibles hacia ADLS/Blob Storage, pero de forma automatizada, auditable y escalable.
 
 La solución está pensada para ser entregada por consultoría: incluye aplicación Azure Functions, configuración externa por JSON, estado persistido, infraestructura como código en Bicep, scripts de despliegue y pruebas unitarias.
 
 ## Capacidades incluidas
 
 - Copia desde OneLake usando el endpoint compatible con ADLS Gen2: `https://onelake.dfs.fabric.microsoft.com`.
-- Copia hacia Azure Blob Storage preservando estructura relativa de carpetas.
+- Copia hacia ADLS Gen2 / Azure Blob Storage con namespace jerárquico, preservando estructura relativa de carpetas bajo cada workspace.
 - Configuración de múltiples jobs por JSON:
-  - workspace de Fabric a copiar;
-  - item/lakehouse a copiar;
-  - ruta dentro del item, por ejemplo `Files/Curated`;
-  - periodicidad por cron;
+  - workspace de Fabric a copiar completo;
+  - ruta opcional dentro del workspace si se quiere acotar el alcance;
+  - compatibilidad opcional con item/lakehouse concreto para casos puntuales;
+  - periodicidad por cron por workspace;
   - filtros `includePatterns` y `excludePatterns`;
   - prefijo de destino con placeholders de fecha;
   - concurrencia, overwrite, skip de ficheros no modificados y dry-run.
 - Estado por job en Azure Table Storage: último intento, último éxito, métricas y último error.
 - Identidad administrada de Azure Functions, sin secretos de storage en el código.
 - Observabilidad con Application Insights y Log Analytics.
-- IaC con Bicep para crear Function App, Storage, contenedores, tabla, lifecycle policy y RBAC.
+- IaC con Bicep para crear Function App, Storage ADLS Gen2 de backup, contenedores, tabla, lifecycle policy y RBAC.
 
 ## Arquitectura
 
@@ -85,7 +85,7 @@ tests/
 
 ### Azure
 
-La IaC asigna a la identidad administrada de la Function App estos roles sobre el Storage de backup:
+La IaC crea la cuenta de backup como ADLS Gen2 (`isHnsEnabled: true`) y asigna a la identidad administrada de la Function App estos roles sobre el Storage de backup:
 
 - `Storage Blob Data Contributor`: leer configuración y escribir backups.
 - `Storage Table Data Contributor`: leer/escribir estado de jobs.
@@ -106,31 +106,29 @@ La solución no almacena secretos de Fabric ni claves de Storage en el código.
 
 El archivo `config/backup-config.sample.json` muestra el formato completo.
 
-Ejemplo reducido:
+Ejemplo reducido para copiar un workspace completo como el de la imagen (`DC Logicalis`):
 
 ```json
 {
   "jobs": [
     {
-      "id": "finance-lakehouse-daily",
+      "id": "dc-logicalis-workspace-daily",
       "enabled": true,
       "schedule": "0 2 * * *",
       "source": {
-        "workspace": "Finance Workspace",
-        "item": "FinanceLakehouse",
-        "itemType": "Lakehouse",
-        "path": "Files/Curated",
+        "workspace": "DC Logicalis",
+        "path": "",
         "recursive": true,
-        "excludePatterns": ["(^|/)tmp/"]
+        "excludePatterns": ["(^|/)tmp/", "(^|/)__temporary/"]
       },
       "destination": {
         "container": "fabric-onelake-backups",
-        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}"
+        "prefix": "fabric-workspaces/{workspace}/daily/{yyyy}/{MM}/{dd}"
       },
       "options": {
         "overwrite": true,
         "skipUnchanged": true,
-        "maxWorkers": 8,
+        "maxWorkers": 16,
         "dryRun": false
       }
     }
@@ -138,16 +136,18 @@ Ejemplo reducido:
 }
 ```
 
+Con `source.path` vacío, la copia arranca en la raíz del workspace OneLake. Por tanto, se copian carpetas como `*.Lakehouse`, `*.SynapseNotebook`, `*.Pipeline`, `*.DataflowFabric` y cualquier otro item/carpeta que aparezca bajo ese workspace, preservando la ruta relativa en el destino.
+
 ### Campos principales
 
 - `id`: identificador único del job. Se usa también como clave de estado.
 - `enabled`: permite activar/desactivar copias sin redeploy.
 - `schedule`: cron estándar de 5 campos (`minuto hora día mes día-semana`) o 6 campos con segundos al inicio.
-- `source.workspace`: nombre o identificador del workspace OneLake accesible por ADLS Gen2.
-- `source.item`: nombre del item, por ejemplo lakehouse.
-- `source.itemType`: tipo Fabric, normalmente `Lakehouse`.
-- `source.path`: ruta dentro del item. Para lakehouses suele empezar por `Files` o `Tables`.
-- `includePatterns` / `excludePatterns`: expresiones regulares aplicadas sobre la ruta relativa.
+- `source.workspace`: nombre o identificador del workspace OneLake accesible por ADLS Gen2. Es el campo principal del backup.
+- `source.path`: ruta opcional dentro del workspace. Si está vacío (`""`), se copia todo el workspace desde la raíz.
+- `source.item`: opcional. Solo se usa si se quiere copiar un item concreto, por ejemplo un lakehouse específico, manteniendo compatibilidad con escenarios más acotados.
+- `source.itemType`: opcional. Tipo Fabric del item cuando se informa `source.item`, normalmente `Lakehouse`.
+- `includePatterns` / `excludePatterns`: expresiones regulares aplicadas sobre la ruta relativa bajo el workspace o bajo el scope configurado.
 - `destination.container`: contenedor Blob destino.
 - `destination.prefix`: prefijo destino. Soporta placeholders:
   - `{workspace}`
@@ -217,8 +217,9 @@ En Microsoft Fabric, concede a la identidad administrada (`functionPrincipalId`)
 
 Validación mínima esperada:
 
-- La identidad puede listar el workspace en OneLake.
-- La identidad puede leer la ruta `item.itemType/path`, por ejemplo `FinanceLakehouse.Lakehouse/Files/Curated`.
+- La identidad puede listar la raíz del workspace en OneLake.
+- La identidad puede leer todas las carpetas/items bajo ese workspace, por ejemplo `AdventureWorksLakehouse.Lakehouse`, `Notebook 1.SynapseNotebook` o `CargarDatosLakehouse.Pipeline`.
+- Si se configura un scope más acotado, puede leer la ruta indicada en `source.path` o `item.itemType/path`.
 
 ### 5. Preparar y subir configuración
 
@@ -294,7 +295,8 @@ Para acceso local a Azure/Fabric, usa `az login` y asegúrate de que tu usuario 
 Ejemplos:
 
 - Desactivar un workspace: `"enabled": false`.
-- Copiar otra carpeta: cambia `source.path`.
+- Copiar workspace completo: deja `source.path` como `""` y no informes `source.item`.
+- Copiar solo una subcarpeta del workspace: informa `source.path`, por ejemplo `AdventureWorksLakehouse.Lakehouse/Files`.
 - Backup semanal: `"schedule": "0 3 * * 0"`.
 - Snapshot diario por fecha: usa prefijo `daily/{yyyy}/{MM}/{dd}`.
 - Última copia sobrescrita: usa un prefijo fijo y `overwrite: true`.
@@ -328,14 +330,14 @@ Crear alertas de Azure Monitor para:
 
 Los datos se almacenan en Blob Storage bajo el prefijo configurado. Para restaurar:
 
-1. Identifica el prefijo correspondiente al workspace/item/fecha.
+1. Identifica el prefijo correspondiente al workspace/fecha.
 2. Descarga o copia los blobs hacia el destino requerido.
 3. Si se restaura hacia OneLake, usa herramientas compatibles con ADLS Gen2, AzCopy o pipelines de Fabric, respetando la estructura relativa.
 
 Ejemplo de descarga:
 
 ```bash
-az storage blob download-batch   --account-name "$BACKUP_STORAGE"   --source fabric-onelake-backups   --destination ./restore   --pattern "fabric/Finance Workspace/FinanceLakehouse/daily/2026/06/04/*"   --auth-mode login
+az storage blob download-batch   --account-name "$BACKUP_STORAGE"   --source fabric-onelake-backups   --destination ./restore   --pattern "fabric-workspaces/DC Logicalis/daily/2026/06/04/*"   --auth-mode login
 ```
 
 ## Limitaciones conocidas

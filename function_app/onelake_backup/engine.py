@@ -105,7 +105,12 @@ class OneLakeBackupEngine:
         exclude_patterns: list[re.Pattern[str]],
     ):
         source_root = job.source.onelake_path
-        for path_properties in source_fs.get_paths(path=source_root, recursive=job.source.recursive):
+        paths = (
+            source_fs.get_paths(path=source_root, recursive=job.source.recursive)
+            if source_root
+            else source_fs.get_paths(recursive=job.source.recursive)
+        )
+        for path_properties in paths:
             is_directory = bool(getattr(path_properties, "is_directory", False))
             if is_directory:
                 continue
@@ -128,6 +133,8 @@ class OneLakeBackupEngine:
     def _relative_path(source_root: str, source_path: str) -> str:
         source_root = normalize_path(source_root)
         source_path = normalize_path(source_path)
+        if not source_root:
+            return source_path
         if source_path == source_root:
             return source_path.split("/")[-1]
         prefix = f"{source_root}/"
@@ -165,7 +172,8 @@ class OneLakeBackupEngine:
         metadata = {
             "backup_job_id": quote(job.id, safe=""),
             "onelake_workspace": quote(job.source.workspace, safe=""),
-            "onelake_item": quote(job.source.item, safe=""),
+            "onelake_item": quote(job.source.item or "", safe=""),
+            "onelake_scope": quote(job.source.scope_label, safe=""),
             "onelake_path": quote(source_file.path, safe=""),
             "onelake_size": str(source_file.size),
             "onelake_last_modified_utc": self._metadata_datetime(source_file.last_modified),
@@ -214,8 +222,8 @@ class OneLakeBackupEngine:
         run_started_at = run_started_at.astimezone(timezone.utc)
         values = {
             "workspace": job.source.workspace,
-            "item": job.source.item,
-            "item_type": job.source.item_type,
+            "item": job.source.item or "",
+            "item_type": job.source.item_type or "",
             "job_id": job.id,
             "yyyy": run_started_at.strftime("%Y"),
             "MM": run_started_at.strftime("%m"),

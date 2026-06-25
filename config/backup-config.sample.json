@@ -1,15 +1,13 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "jobs": [
     {
-      "id": "finance-lakehouse-daily",
+      "id": "dc-logicalis-workspace-daily",
       "enabled": true,
       "schedule": "0 2 * * *",
       "source": {
-        "workspace": "Finance Workspace",
-        "item": "FinanceLakehouse",
-        "itemType": "Lakehouse",
-        "path": "Files/Curated",
+        "workspace": "DC Logicalis",
+        "path": "",
         "recursive": true,
         "includePatterns": [
           ".*"
@@ -17,42 +15,64 @@
         "excludePatterns": [
           "(^|/)tmp/",
           "(^|/)__temporary/",
-          "\\.checkpoint(/|$)"
+          "(^|/)\\.checkpoint(/|$)",
+          "(^|/)_delta_log/_commits/"
         ]
       },
       "destination": {
         "container": "fabric-onelake-backups",
-        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}"
+        "prefix": "fabric-workspaces/{workspace}/daily/{yyyy}/{MM}/{dd}"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 16,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "adventureworks-workspace-weekly",
+      "enabled": true,
+      "schedule": "0 3 * * 0",
+      "source": {
+        "workspace": "AdventureWorks",
+        "path": "",
+        "recursive": true,
+        "excludePatterns": [
+          "(^|/)scratch/",
+          "(^|/)tmp/"
+        ]
+      },
+      "destination": {
+        "container": "fabric-onelake-backups",
+        "prefix": "fabric-workspaces/{workspace}/weekly/{run_id}"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 12,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "finance-lakehouse-subfolder-legacy-example",
+      "enabled": false,
+      "schedule": "0 1 * * *",
+      "source": {
+        "workspace": "Finance Workspace",
+        "item": "FinanceLakehouse",
+        "itemType": "Lakehouse",
+        "path": "Files/Curated",
+        "recursive": true
+      },
+      "destination": {
+        "container": "fabric-onelake-backups",
+        "prefix": "fabric-items/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}"
       },
       "options": {
         "overwrite": true,
         "skipUnchanged": true,
         "maxWorkers": 8,
-        "dryRun": false
-      }
-    },
-    {
-      "id": "research-lakehouse-weekly-disabled-example",
-      "enabled": false,
-      "schedule": "0 3 * * 0",
-      "source": {
-        "workspace": "Research Workspace",
-        "item": "ResearchLakehouse",
-        "itemType": "Lakehouse",
-        "path": "Files",
-        "recursive": true,
-        "excludePatterns": [
-          "(^|/)scratch/"
-        ]
-      },
-      "destination": {
-        "container": "fabric-onelake-backups",
-        "prefix": "fabric/{workspace}/{item}/weekly/{run_id}"
-      },
-      "options": {
-        "overwrite": true,
-        "skipUnchanged": true,
-        "maxWorkers": 4,
         "dryRun": false
       }
     }

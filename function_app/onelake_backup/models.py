@@ -30,9 +30,9 @@ def normalize_path(path: str | None) -> str:
 @dataclass(frozen=True)
 class SourceConfig:
     workspace: str
-    item: str
-    item_type: str = "Lakehouse"
-    path: str = "Files"
+    item: str | None = None
+    item_type: str | None = None
+    path: str = ""
     recursive: bool = True
     include_patterns: tuple[str, ...] = field(default_factory=tuple)
     exclude_patterns: tuple[str, ...] = field(default_factory=tuple)
@@ -40,29 +40,46 @@ class SourceConfig:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SourceConfig":
         workspace = str(data.get("workspace", "")).strip()
-        item = str(data.get("item", "")).strip()
         if not workspace:
             raise ValueError("source.workspace is required")
-        if not item:
-            raise ValueError("source.item is required")
 
+        item = str(data.get("item", "")).strip() or None
+        item_type = str(data.get("itemType", data.get("item_type", ""))).strip() or None
+        if item and item_type is None:
+            item_type = "Lakehouse"
+
+        default_path = "Files" if item else ""
         return cls(
             workspace=workspace,
             item=item,
-            item_type=str(data.get("itemType", data.get("item_type", "Lakehouse"))).strip() or "Lakehouse",
-            path=normalize_path(str(data.get("path", "Files"))),
+            item_type=item_type,
+            path=normalize_path(str(data.get("path", default_path))),
             recursive=_as_bool(data.get("recursive"), True),
             include_patterns=tuple(data.get("includePatterns", data.get("include_patterns", [])) or []),
             exclude_patterns=tuple(data.get("excludePatterns", data.get("exclude_patterns", [])) or []),
         )
 
     @property
-    def item_root(self) -> str:
+    def is_workspace_scope(self) -> bool:
+        return self.item is None
+
+    @property
+    def item_root(self) -> str | None:
+        if self.item is None:
+            return None
         return f"{self.item}.{self.item_type}" if self.item_type else self.item
 
     @property
     def onelake_path(self) -> str:
-        return normalize_path(f"{self.item_root}/{self.path}") if self.path else self.item_root
+        if self.item_root:
+            return normalize_path(f"{self.item_root}/{self.path}") if self.path else self.item_root
+        return normalize_path(self.path)
+
+    @property
+    def scope_label(self) -> str:
+        if self.item_root:
+            return f"{self.workspace}/{self.item_root}/{self.path}" if self.path else f"{self.workspace}/{self.item_root}"
+        return f"{self.workspace}/{self.path}" if self.path else self.workspace
 
 
 @dataclass(frozen=True)
@@ -137,7 +154,8 @@ class BackupConfig:
         jobs = tuple(BackupJobConfig.from_dict(job) for job in data.get("jobs", []))
         if not jobs:
             raise ValueError("At least one backup job must be configured")
-        duplicate_ids = {job.id for job in jobs if [candidate.id for candidate in jobs].count(job.id) > 1}
+        job_ids = [job.id for job in jobs]
+        duplicate_ids = {job_id for job_id in job_ids if job_ids.count(job_id) > 1}
         if duplicate_ids:
             raise ValueError(f"Duplicated job ids: {', '.join(sorted(duplicate_ids))}")
         return cls(jobs=jobs)
