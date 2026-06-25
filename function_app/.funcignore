@@ -1,7 +1,0 @@
-.git*
-.vscode/
-.venv/
-__pycache__/
-*.pyc
-tests/
-local.settings.json

@@ -11,8 +11,17 @@
     "environmentName": {
       "value": "prod"
     },
-    "controllerCron": {
-      "value": "0 */5 * * * *"
+    "backupContainerName": {
+      "value": "fabric-onelake-backups"
+    },
+    "configContainerName": {
+      "value": "fabric-onelake-config"
+    },
+    "auditContainerName": {
+      "value": "fabric-onelake-audit"
+    },
+    "fabricPrincipalId": {
+      "value": ""
     },
     "backupRetentionDays": {
       "value": 90

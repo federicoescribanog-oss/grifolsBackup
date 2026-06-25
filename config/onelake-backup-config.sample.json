@@ -1,0 +1,85 @@
+{
+  "version": "2.0",
+  "settings": {
+    "statePath": "Files/onelake_backup/state",
+    "auditPath": "Files/onelake_backup/audit",
+    "description": "Configuracion de backups OneLake workspace -> ADLS Gen2 ejecutados por Fabric Spark notebooks"
+  },
+  "jobs": [
+    {
+      "id": "dc-logicalis-workspace-daily",
+      "enabled": true,
+      "schedule": {
+        "type": "daily",
+        "timeUtc": "02:00"
+      },
+      "source": {
+        "workspace": "DC Logicalis",
+        "workspaceReference": "DC Logicalis",
+        "workspaceAlias": "DC Logicalis",
+        "path": ""
+      },
+      "destination": {
+        "pathTemplate": "abfss://fabric-onelake-backups@<storage-account>.dfs.core.windows.net/fabric-workspaces/{workspace}/daily/{yyyy}/{MM}/{dd}"
+      },
+      "copy": {
+        "overwrite": true,
+        "dryRun": false,
+        "collectStats": false,
+        "includePatterns": [],
+        "excludePatterns": []
+      }
+    },
+    {
+      "id": "adventureworks-workspace-weekly",
+      "enabled": true,
+      "schedule": {
+        "type": "weekly",
+        "dayOfWeek": "sunday",
+        "timeUtc": "03:00"
+      },
+      "source": {
+        "workspace": "AdventureWorks",
+        "workspaceReference": "<fabric-workspace-id-or-name>",
+        "workspaceAlias": "AdventureWorks",
+        "path": ""
+      },
+      "destination": {
+        "pathTemplate": "abfss://fabric-onelake-backups@<storage-account>.dfs.core.windows.net/fabric-workspaces/{workspace}/weekly/{run_id}"
+      },
+      "copy": {
+        "overwrite": true,
+        "dryRun": false,
+        "collectStats": true,
+        "includePatterns": [],
+        "excludePatterns": [
+          "(^|/)tmp/",
+          "(^|/)__temporary/"
+        ]
+      }
+    },
+    {
+      "id": "dc-logicalis-access-dry-run",
+      "enabled": false,
+      "schedule": {
+        "type": "manual"
+      },
+      "source": {
+        "workspace": "DC Logicalis",
+        "workspaceReference": "DC Logicalis",
+        "workspaceAlias": "DC Logicalis",
+        "path": ""
+      },
+      "destination": {
+        "pathTemplate": "abfss://fabric-onelake-backups@<storage-account>.dfs.core.windows.net/dry-run/{workspace}/{run_id}"
+      },
+      "copy": {
+        "overwrite": false,
+        "dryRun": true,
+        "collectStats": true,
+        "includePatterns": [],
+        "excludePatterns": []
+      }
+    }
+  ]
+}

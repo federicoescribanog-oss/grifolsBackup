@@ -1,169 +1,198 @@
-# Backup de Microsoft Fabric OneLake a Azure Blob Storage
+# Backup de Microsoft Fabric OneLake a ADLS Gen2 con Fabric Spark Notebooks
 
-Solución de referencia para respaldar contenido de Microsoft Fabric OneLake hacia Azure Blob Storage mediante código, simulando el caso operativo de abrir OneLake Explorer, entrar en un workspace y copiar todas las carpetas visibles hacia ADLS/Blob Storage, pero de forma automatizada, auditable y escalable.
+Solución de referencia para respaldar workspaces completos de Microsoft Fabric OneLake hacia ADLS Gen2 usando notebooks Spark de Microsoft Fabric, orquestados por Fabric Data Factory o Azure Data Factory.
 
-La solución está pensada para ser entregada por consultoría: incluye aplicación Azure Functions, configuración externa por JSON, estado persistido, infraestructura como código en Bicep, scripts de despliegue y pruebas unitarias.
+El objetivo es replicar de forma automatizada lo que haría un usuario al abrir OneLake Explorer, entrar en un workspace, seleccionar todas las carpetas/items visibles y copiarlas hacia una carpeta de ADLS Gen2.
 
-## Capacidades incluidas
+## Decisión de arquitectura
 
-- Copia desde OneLake usando el endpoint compatible con ADLS Gen2: `https://onelake.dfs.fabric.microsoft.com`.
-- Copia hacia ADLS Gen2 / Azure Blob Storage con namespace jerárquico, preservando estructura relativa de carpetas bajo cada workspace.
-- Configuración de múltiples jobs por JSON:
-  - workspace de Fabric a copiar completo;
-  - ruta opcional dentro del workspace si se quiere acotar el alcance;
-  - compatibilidad opcional con item/lakehouse concreto para casos puntuales;
-  - periodicidad por cron por workspace;
-  - filtros `includePatterns` y `excludePatterns`;
-  - prefijo de destino con placeholders de fecha;
-  - concurrencia, overwrite, skip de ficheros no modificados y dry-run.
-- Estado por job en Azure Table Storage: último intento, último éxito, métricas y último error.
-- Identidad administrada de Azure Functions, sin secretos de storage en el código.
-- Observabilidad con Application Insights y Log Analytics.
-- IaC con Bicep para crear Function App, Storage ADLS Gen2 de backup, contenedores, tabla, lifecycle policy y RBAC.
-
-## Arquitectura
+Para backups completos de OneLake por workspace, la opción recomendada es:
 
 ```text
-+-----------------------------+        +-------------------------------+
-| Azure Functions Timer       |        | Config JSON en Blob Storage   |
-| onelake_backup_controller   | -----> | onelake-backup-config         |
-+-------------+---------------+        +-------------------------------+
-              |
-              v
-+-----------------------------+        +-------------------------------+
-| Scheduler por job           | -----> | Azure Table Storage           |
-| cron + estado de ejecución  |        | OneLakeBackupState            |
-+-------------+---------------+        +-------------------------------+
-              |
-              v
-+-----------------------------+        +-------------------------------+
-| OneLake ADLS Gen2 API       | -----> | Azure Blob Storage            |
-| dfs.fabric.microsoft.com    |        | fabric-onelake-backups        |
-+-----------------------------+        +-------------------------------+
+Fabric Data Factory / ADF Pipeline
+        |
+        v
+Fabric Spark Notebook
+        |
+        +--> JSON de configuracion de jobs
+        +--> Estado Delta de ultima ejecucion
+        +--> Auditoria Delta por ejecucion
+        |
+        v
+OneLake workspace root
+        |
+        v
+ADLS Gen2 backup account
 ```
 
-El Timer Trigger despierta cada pocos minutos (`BACKUP_CONTROLLER_CRON`) y evalúa si cada job está vencido según su propio `schedule`. Esto permite manejar periodicidades distintas sin desplegar una Function por workspace.
+Esta version elimina Azure Functions como motor de copia. El runtime Spark de Fabric queda mas cerca de OneLake, evita timeouts tipicos de funciones serverless y encaja mejor con movimientos masivos de datos lakehouse/notebooks/pipelines/items.
 
-## Estructura del repositorio
+## Que copia exactamente
 
-```text
-config/
-  backup-config.sample.json       # Ejemplo de configuración de jobs
-function_app/
-  function_app.py                 # Azure Function Timer Trigger
-  host.json
-  requirements.txt
-  local.settings.sample.json
-  onelake_backup/
-    config.py                     # Carga de configuración desde archivo o Blob
-    engine.py                     # Motor de copia OneLake -> Blob
-    models.py                     # Modelos y validación de configuración
-    scheduler.py                  # Evaluación de cron por job
-    state.py                      # Estado en Azure Table Storage
-infra/
-  main.bicep                      # Infraestructura como código
-  main.parameters.example.json
-scripts/
-  deploy-infra.sh
-  upload-config.sh
-  publish-function.sh
-tests/
-  test_config_and_scheduler.py
-  test_engine_helpers.py
-```
-
-## Prerrequisitos
-
-- Azure CLI autenticado (`az login`).
-- Permisos para crear recursos en la suscripción de Azure.
-- Azure Functions Core Tools v4.
-- Python 3.11 para desarrollo local.
-- Acceso al tenant de Microsoft Fabric.
-- Permisos administrativos o de workspace en Fabric para conceder acceso a la identidad administrada de la Function App.
-
-## Seguridad y permisos
-
-### Azure
-
-La IaC crea la cuenta de backup como ADLS Gen2 (`isHnsEnabled: true`) y asigna a la identidad administrada de la Function App estos roles sobre el Storage de backup:
-
-- `Storage Blob Data Contributor`: leer configuración y escribir backups.
-- `Storage Table Data Contributor`: leer/escribir estado de jobs.
-
-### Microsoft Fabric / OneLake
-
-El acceso a OneLake debe concederse en Fabric a la identidad administrada de la Function App. Tras desplegar la infraestructura, toma el output `functionPrincipalId` y concede permisos en cada workspace que se quiera respaldar.
-
-Opciones habituales, según el modelo de gobierno del cliente:
-
-1. Añadir la identidad administrada como miembro/contributor del workspace de Fabric.
-2. Usar OneLake data access roles si están habilitados y el cliente quiere permisos más granulares.
-3. Para entornos regulados, crear un workspace dedicado de servicio y auditar explícitamente cada workspace permitido.
-
-La solución no almacena secretos de Fabric ni claves de Storage en el código.
-
-## Configuración de backups
-
-El archivo `config/backup-config.sample.json` muestra el formato completo.
-
-Ejemplo reducido para copiar un workspace completo como el de la imagen (`DC Logicalis`):
+Cada job se define a nivel de workspace:
 
 ```json
 {
-  "jobs": [
-    {
-      "id": "dc-logicalis-workspace-daily",
-      "enabled": true,
-      "schedule": "0 2 * * *",
-      "source": {
-        "workspace": "DC Logicalis",
-        "path": "",
-        "recursive": true,
-        "excludePatterns": ["(^|/)tmp/", "(^|/)__temporary/"]
-      },
-      "destination": {
-        "container": "fabric-onelake-backups",
-        "prefix": "fabric-workspaces/{workspace}/daily/{yyyy}/{MM}/{dd}"
-      },
-      "options": {
-        "overwrite": true,
-        "skipUnchanged": true,
-        "maxWorkers": 16,
-        "dryRun": false
-      }
-    }
-  ]
+  "id": "dc-logicalis-workspace-daily",
+  "enabled": true,
+  "schedule": {
+    "type": "daily",
+    "timeUtc": "02:00"
+  },
+  "source": {
+    "workspace": "DC Logicalis",
+    "workspaceReference": "DC Logicalis",
+    "workspaceAlias": "DC Logicalis",
+    "path": ""
+  },
+  "destination": {
+    "pathTemplate": "abfss://fabric-onelake-backups@<storage-account>.dfs.core.windows.net/fabric-workspaces/{workspace}/daily/{yyyy}/{MM}/{dd}"
+  },
+  "copy": {
+    "overwrite": true,
+    "dryRun": false,
+    "collectStats": false,
+    "includePatterns": [],
+    "excludePatterns": []
+  }
 }
 ```
 
-Con `source.path` vacío, la copia arranca en la raíz del workspace OneLake. Por tanto, se copian carpetas como `*.Lakehouse`, `*.SynapseNotebook`, `*.Pipeline`, `*.DataflowFabric` y cualquier otro item/carpeta que aparezca bajo ese workspace, preservando la ruta relativa en el destino.
+Con `source.path` vacio, el notebook lista la raiz del workspace OneLake y copia todo lo que cuelga debajo:
+
+```text
+DC Logicalis/
+  01 - Create Delta Tables.SynapseNotebook/
+  02 - Data Transformation - Business Aggregates.SynapseNotebook/
+  AdventureWorksLakehouseGraph.Lakehouse/
+  Agente DEMO.LLMPlugin/
+  Airplane.Lakehouse/
+  CargarDatosLakehouse.Pipeline/
+  ...
+```
+
+En ADLS queda preservada la estructura relativa:
+
+```text
+abfss://fabric-onelake-backups@<storage>.dfs.core.windows.net/
+  fabric-workspaces/DC Logicalis/daily/2026/06/25/
+    01 - Create Delta Tables.SynapseNotebook/
+    02 - Data Transformation - Business Aggregates.SynapseNotebook/
+    AdventureWorksLakehouseGraph.Lakehouse/
+    Agente DEMO.LLMPlugin/
+    Airplane.Lakehouse/
+    CargarDatosLakehouse.Pipeline/
+```
+
+## Contenido del repositorio
+
+```text
+config/
+  onelake-backup-config.sample.json        # Configuracion de jobs por workspace
+infra/
+  adls-backup.bicep                        # IaC para ADLS Gen2 destino
+  adls-backup.parameters.example.json
+notebooks/
+  01_onelake_workspace_backup.py           # Fuente legible del notebook principal
+  01_onelake_workspace_backup.ipynb        # Notebook importable en Fabric
+  02_validate_onelake_workspace_access.py  # Notebook auxiliar de validacion
+  02_validate_onelake_workspace_access.ipynb
+scripts/
+  deploy-adls.sh
+  upload-config-to-adls.sh
+  validate-config.py
+tests/
+  test_config_schema.py
+  test_notebook_artifacts.py
+```
+
+## Notebooks
+
+### 01_onelake_workspace_backup
+
+Notebook principal. Responsabilidades:
+
+1. Leer el JSON de configuracion.
+2. Leer el estado Delta de jobs anteriores.
+3. Evaluar si cada job esta vencido segun su `schedule`.
+4. Construir la ruta OneLake del workspace:
+
+   ```text
+   abfss://<workspaceReference>@onelake.dfs.fabric.microsoft.com/<source.path>
+   ```
+
+5. Copiar carpetas/items top-level hacia ADLS Gen2.
+6. Persistir estado y auditoria en Delta.
+7. Fallar la ejecucion si algun job falla y `failOnJobError` esta activo.
+
+Parametros del notebook:
+
+| Parametro | Descripcion |
+| --- | --- |
+| `configPath` | Ruta del JSON de configuracion. Por defecto `Files/config/onelake-backup-config.json`. |
+| `statePath` | Ruta Delta para estado. Puede venir tambien en `settings.statePath`. |
+| `auditPath` | Ruta Delta para auditoria. Puede venir tambien en `settings.auditPath`. |
+| `jobIds` | Lista opcional separada por comas para ejecutar solo ciertos jobs. |
+| `forceRun` | Si es `true`, ignora periodicidad y ejecuta jobs seleccionados. |
+| `failOnJobError` | Si es `true`, el notebook falla si falla algun job. |
+| `runAsOfUtc` | Timestamp UTC opcional para replay/testing. |
+
+### 02_validate_onelake_workspace_access
+
+Notebook auxiliar para validar permisos antes de activar backups. Lista los top-level entries de cada workspace configurado.
+
+## Configuracion
+
+Archivo ejemplo: `config/onelake-backup-config.sample.json`.
 
 ### Campos principales
 
-- `id`: identificador único del job. Se usa también como clave de estado.
-- `enabled`: permite activar/desactivar copias sin redeploy.
-- `schedule`: cron estándar de 5 campos (`minuto hora día mes día-semana`) o 6 campos con segundos al inicio.
-- `source.workspace`: nombre o identificador del workspace OneLake accesible por ADLS Gen2. Es el campo principal del backup.
-- `source.path`: ruta opcional dentro del workspace. Si está vacío (`""`), se copia todo el workspace desde la raíz.
-- `source.item`: opcional. Solo se usa si se quiere copiar un item concreto, por ejemplo un lakehouse específico, manteniendo compatibilidad con escenarios más acotados.
-- `source.itemType`: opcional. Tipo Fabric del item cuando se informa `source.item`, normalmente `Lakehouse`.
-- `includePatterns` / `excludePatterns`: expresiones regulares aplicadas sobre la ruta relativa bajo el workspace o bajo el scope configurado.
-- `destination.container`: contenedor Blob destino.
-- `destination.prefix`: prefijo destino. Soporta placeholders:
-  - `{workspace}`
-  - `{item}`
-  - `{item_type}`
-  - `{job_id}`
-  - `{yyyy}`, `{MM}`, `{dd}`, `{HH}`, `{mm}`
-  - `{run_id}` con formato `YYYYMMDDTHHMMSSZ`
-- `options.overwrite`: si es `false`, no sobrescribe blobs existentes.
-- `options.skipUnchanged`: si es `true`, evita copiar ficheros cuyo tamaño y metadatos OneLake no hayan cambiado.
-- `options.maxWorkers`: paralelismo de copia por job.
-- `options.dryRun`: lista y cuenta ficheros sin copiarlos.
+- `settings.statePath`: ruta Delta donde se guarda el ultimo estado por job.
+- `settings.auditPath`: ruta Delta append-only con cada ejecucion.
+- `jobs[].id`: identificador unico del job.
+- `jobs[].enabled`: permite activar/desactivar un workspace sin tocar codigo.
+- `jobs[].schedule`: periodicidad declarativa.
+- `jobs[].source.workspace`: nombre descriptivo del workspace.
+- `jobs[].source.workspaceReference`: identificador usado en la URI OneLake. Puede ser nombre o id del workspace. Para entornos productivos se recomienda usar id si hay espacios, renombres o caracteres especiales.
+- `jobs[].source.workspaceAlias`: nombre de carpeta usado en ADLS destino.
+- `jobs[].source.path`: ruta opcional dentro del workspace. Vacio significa workspace completo.
+- `jobs[].destination.pathTemplate`: ruta ADLS destino. Debe empezar por `abfss://`.
+- `jobs[].copy.overwrite`: borra/reemplaza el destino del item antes de copiar.
+- `jobs[].copy.dryRun`: evalua/lista sin copiar.
+- `jobs[].copy.collectStats`: calcula numero de ficheros/bytes. Util para auditoria, pero en workspaces muy grandes puede encarecer la ejecucion.
+- `jobs[].copy.includePatterns` y `excludePatterns`: expresiones regulares sobre ruta relativa. Si se usan filtros, el notebook copia fichero a fichero; sin filtros, copia recursivamente por carpetas/items top-level para mayor rendimiento.
+
+### Schedules soportados
+
+Diario:
+
+```json
+"schedule": { "type": "daily", "timeUtc": "02:00" }
+```
+
+Semanal:
+
+```json
+"schedule": { "type": "weekly", "dayOfWeek": "sunday", "timeUtc": "03:00" }
+```
+
+Cada N horas:
+
+```json
+"schedule": { "type": "hourly", "intervalHours": 6 }
+```
+
+Manual:
+
+```json
+"schedule": { "type": "manual" }
+```
+
+Los jobs manuales solo se ejecutan con `forceRun=true` o marcando `forceRun` en el job.
 
 ## Despliegue paso a paso
 
-### 1. Preparar variables
+### 1. Desplegar ADLS Gen2 destino
 
 ```bash
 SUBSCRIPTION_ID="<subscription-id>"
@@ -171,178 +200,157 @@ RESOURCE_GROUP="rg-onelake-backup-prod"
 LOCATION="westeurope"
 
 az account set --subscription "$SUBSCRIPTION_ID"
+cp infra/adls-backup.parameters.example.json infra/adls-backup.parameters.prod.json
+./scripts/deploy-adls.sh "$RESOURCE_GROUP" "$LOCATION" infra/adls-backup.parameters.prod.json
 ```
 
-### 2. Revisar parámetros de IaC
+La plantilla crea:
 
-Copia y ajusta el ejemplo:
+- storage account con `isHnsEnabled: true`;
+- contenedor de backups;
+- contenedor de configuracion;
+- contenedor opcional de auditoria externa;
+- lifecycle policy de retencion;
+- RBAC opcional para el principal de Fabric si se informa `fabricPrincipalId`.
+
+### 2. Conceder permisos
+
+El identity/principal que ejecuta el notebook en Fabric debe tener:
+
+- lectura sobre los workspaces OneLake origen;
+- escritura sobre el ADLS Gen2 destino.
+
+En Fabric:
+
+1. Agrega la identidad adecuada como miembro/contributor del workspace origen, o usa OneLake data access roles si aplica.
+2. Configura la conexion/credential hacia ADLS Gen2.
+3. En Azure, asigna `Storage Blob Data Contributor` sobre el storage destino al principal usado por Fabric.
+
+### 3. Importar notebooks en Fabric
+
+Importa en el workspace Fabric:
+
+- `notebooks/01_onelake_workspace_backup.ipynb`
+- `notebooks/02_validate_onelake_workspace_access.ipynb`
+
+Adjunta ambos notebooks a un Lakehouse operativo donde se guardaran por defecto:
+
+```text
+Files/config/onelake-backup-config.json
+Files/onelake_backup/state
+Files/onelake_backup/audit
+```
+
+Tambien puedes guardar el JSON en ADLS y pasar su ruta `abfss://...` mediante `configPath`.
+
+### 4. Preparar configuracion
 
 ```bash
-cp infra/main.parameters.example.json infra/main.parameters.prod.json
+cp config/onelake-backup-config.sample.json config/onelake-backup-config.prod.json
 ```
 
-Ajusta `location`, `environmentName`, `controllerCron` y `backupRetentionDays` según el entorno.
+Reemplaza `<storage-account>` y ajusta workspaces, schedules y aliases.
 
-`controllerCron` usa NCRONTAB de Azure Functions con 6 campos. El valor por defecto `0 */5 * * * *` ejecuta el controlador cada 5 minutos. Cada job decide si le toca ejecutarse con su propio `schedule`.
-
-### 3. Desplegar infraestructura
+Si vas a guardar el JSON en ADLS:
 
 ```bash
-./scripts/deploy-infra.sh "$RESOURCE_GROUP" "$LOCATION" infra/main.parameters.prod.json
+./scripts/upload-config-to-adls.sh   "<storage-account>"   "fabric-onelake-config"   config/onelake-backup-config.prod.json   onelake-backup-config.json
 ```
 
-También puedes ejecutar directamente:
+Si prefieres guardarlo en el Lakehouse operativo de Fabric, subelo a:
 
-```bash
-az group create --name "$RESOURCE_GROUP" --location "$LOCATION"
-az deployment group create   --resource-group "$RESOURCE_GROUP"   --template-file infra/main.bicep   --parameters @infra/main.parameters.prod.json
+```text
+Files/config/onelake-backup-config.json
 ```
 
-Guarda los outputs del despliegue:
+### 5. Validar acceso
 
-```bash
-az deployment group show   --resource-group "$RESOURCE_GROUP"   --name main   --query properties.outputs
-```
+Ejecuta `02_validate_onelake_workspace_access` con el mismo `configPath`. Debe listar carpetas/items top-level de cada workspace.
 
-Necesitarás especialmente:
+### 6. Orquestar con Pipeline
 
-- `functionAppName`
-- `functionPrincipalId`
-- `backupStorageAccountName`
-- `configContainer`
+Crea un pipeline de Fabric Data Factory o ADF con:
 
-### 4. Conceder permisos en Fabric
-
-En Microsoft Fabric, concede a la identidad administrada (`functionPrincipalId`) acceso a cada workspace configurado en el JSON.
-
-Validación mínima esperada:
-
-- La identidad puede listar la raíz del workspace en OneLake.
-- La identidad puede leer todas las carpetas/items bajo ese workspace, por ejemplo `AdventureWorksLakehouse.Lakehouse`, `Notebook 1.SynapseNotebook` o `CargarDatosLakehouse.Pipeline`.
-- Si se configura un scope más acotado, puede leer la ruta indicada en `source.path` o `item.itemType/path`.
-
-### 5. Preparar y subir configuración
-
-Edita una copia del archivo de ejemplo:
-
-```bash
-cp config/backup-config.sample.json config/backup-config.prod.json
-```
-
-Sube el JSON al contenedor de configuración creado por IaC:
-
-```bash
-BACKUP_STORAGE="<output backupStorageAccountName>"
-CONFIG_CONTAINER="<output configContainer>"
-
-./scripts/upload-config.sh "$BACKUP_STORAGE" "$CONFIG_CONTAINER" config/backup-config.prod.json
-```
-
-### 6. Publicar código de Azure Functions
-
-```bash
-FUNCTION_APP_NAME="<output functionAppName>"
-./scripts/publish-function.sh "$FUNCTION_APP_NAME"
-```
-
-### 7. Validar ejecución
-
-Puedes esperar al siguiente tick del Timer Trigger o lanzar una ejecución desde Azure Portal.
-
-Comprobaciones:
-
-```bash
-az storage blob list   --account-name "$BACKUP_STORAGE"   --container-name fabric-onelake-backups   --auth-mode login   --num-results 10   --output table
-
-az storage entity query   --account-name "$BACKUP_STORAGE"   --table-name OneLakeBackupState   --auth-mode login   --output table
-```
-
-En Application Insights, filtra logs por `Backup job <id>` para revisar métricas y errores.
-
-## Desarrollo local
-
-```bash
-cd function_app
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp local.settings.sample.json local.settings.json
-```
-
-Para cargar configuración desde archivo local, usa:
+1. Trigger periodico, por ejemplo cada 15 minutos o cada hora.
+2. Actividad Notebook apuntando a `01_onelake_workspace_backup`.
+3. Parametros:
 
 ```json
-"CONFIG_SOURCE": "file",
-"CONFIG_FILE_PATH": "../config/backup-config.sample.json"
+{
+  "configPath": "Files/config/onelake-backup-config.json",
+  "statePath": "Files/onelake_backup/state",
+  "auditPath": "Files/onelake_backup/audit",
+  "jobIds": "",
+  "forceRun": false,
+  "failOnJobError": true
+}
 ```
 
-Después ejecuta:
+Aunque el pipeline se ejecute con frecuencia alta, cada job decide internamente si toca ejecutarse segun `schedule` y el ultimo `last_success_utc` en estado Delta.
+
+## Operacion
+
+### Activar/desactivar workspace
+
+Cambiar:
+
+```json
+"enabled": false
+```
+
+### Ejecutar backup inmediato
+
+Opcion 1: pasar `forceRun=true` desde el pipeline.
+
+Opcion 2: limitar a un job:
+
+```json
+"jobIds": "dc-logicalis-workspace-daily"
+```
+
+### Dry run
+
+Cambiar temporalmente:
+
+```json
+"dryRun": true
+```
+
+El notebook recorrera/listara sin copiar y escribira auditoria con status `DryRun`.
+
+### Estado y auditoria
+
+Estado actual por job:
+
+```python
+spark.read.format("delta").load("Files/onelake_backup/state").display()
+```
+
+Auditoria historica:
+
+```python
+spark.read.format("delta").load("Files/onelake_backup/audit").orderBy("finished_utc", ascending=False).display()
+```
+
+## Consideraciones de rendimiento
+
+- Sin filtros, el notebook copia cada carpeta/item top-level de forma recursiva usando `mssparkutils.fs.cp`. Es el modo recomendado para copiar todo el workspace.
+- Con filtros include/exclude, el notebook debe enumerar ficheros y copiar fichero a fichero. Usarlo solo cuando sea necesario.
+- `collectStats=true` enumera ficheros para calcular conteos/bytes. En workspaces muy grandes puede aumentar la duracion.
+- Para workspaces enormes, crear jobs separados por workspace y ventanas distintas reduce el riesgo operativo.
+- Para consistencia de datos transaccionales Delta, coordinar ventanas de copia con cargas críticas o complementar con politicas de snapshot/restore propias del dominio.
+
+## Limitaciones
+
+- La solucion copia ficheros/carpetas. No interpreta semanticamente pipelines/notebooks ni versiona definiciones via APIs de Fabric; copia lo expuesto en OneLake.
+- Los permisos de Fabric/OneLake se configuran fuera de Bicep.
+- La ruta `workspaceReference` debe ser resoluble por OneLake. En productivo se recomienda usar id o referencia estable del workspace.
+- Si el workspace se modifica mientras se copia, el backup representa una vista operacional durante la ejecucion, no un snapshot transaccional global.
+
+## Validacion local del repositorio
 
 ```bash
-func start
+python3 scripts/validate-config.py config/onelake-backup-config.sample.json
+python3 -m unittest discover -s tests
+python3 -m py_compile notebooks/01_onelake_workspace_backup.py notebooks/02_validate_onelake_workspace_access.py
 ```
-
-Para acceso local a Azure/Fabric, usa `az login` y asegúrate de que tu usuario tenga permisos equivalentes sobre Storage y Fabric.
-
-## Operación
-
-### Cambiar periodicidad o scope
-
-1. Edita el JSON de configuración.
-2. Sube el archivo al contenedor de configuración.
-3. No hace falta redeploy de código.
-
-Ejemplos:
-
-- Desactivar un workspace: `"enabled": false`.
-- Copiar workspace completo: deja `source.path` como `""` y no informes `source.item`.
-- Copiar solo una subcarpeta del workspace: informa `source.path`, por ejemplo `AdventureWorksLakehouse.Lakehouse/Files`.
-- Backup semanal: `"schedule": "0 3 * * 0"`.
-- Snapshot diario por fecha: usa prefijo `daily/{yyyy}/{MM}/{dd}`.
-- Última copia sobrescrita: usa un prefijo fijo y `overwrite: true`.
-
-### Reintentos
-
-Si un job falla, queda marcado como `Failed` en Table Storage. Mientras el último éxito sea anterior a la ventana programada, el controlador volverá a intentarlo en próximos ticks.
-
-### Retención
-
-La IaC incluye una lifecycle policy opcional (`backupRetentionDays`) sobre el contenedor de backups. Ajusta el valor según la política de retención del cliente.
-
-### Observabilidad recomendada
-
-Crear alertas de Azure Monitor para:
-
-- errores de la Function App;
-- ejecuciones fallidas del Timer Trigger;
-- ausencia de `last_success_utc` reciente para jobs críticos;
-- crecimiento anómalo de blobs o costes de Storage.
-
-## Consideraciones de escalabilidad
-
-- `maxWorkers` controla concurrencia por job. Incrementarlo acelera copias pero aumenta presión sobre OneLake, Storage y red.
-- Para volúmenes muy grandes, separar jobs por workspace o carpeta reduce blast radius y facilita reintentos.
-- `skipUnchanged` evita recopiados innecesarios comparando tamaño y metadatos de origen persistidos en el blob.
-- Para RPOs diferentes, usa schedules distintos por job.
-- Para aislar áreas críticas, despliega una instancia por dominio o entorno y asigna permisos mínimos en Fabric.
-
-## Recuperación
-
-Los datos se almacenan en Blob Storage bajo el prefijo configurado. Para restaurar:
-
-1. Identifica el prefijo correspondiente al workspace/fecha.
-2. Descarga o copia los blobs hacia el destino requerido.
-3. Si se restaura hacia OneLake, usa herramientas compatibles con ADLS Gen2, AzCopy o pipelines de Fabric, respetando la estructura relativa.
-
-Ejemplo de descarga:
-
-```bash
-az storage blob download-batch   --account-name "$BACKUP_STORAGE"   --source fabric-onelake-backups   --destination ./restore   --pattern "fabric-workspaces/DC Logicalis/daily/2026/06/04/*"   --auth-mode login
-```
-
-## Limitaciones conocidas
-
-- La concesión de permisos en Fabric/OneLake debe realizarse fuera de ARM/Bicep.
-- La solución copia ficheros y carpetas; no interpreta semántica Delta más allá de copiar los archivos existentes.
-- La preservación de timestamps del origen se guarda como metadata del blob (`onelake_last_modified_utc`), no como `Last-Modified` nativo del blob.
-- La consistencia del backup depende de la estabilidad de los ficheros mientras se ejecuta la copia. Para cargas críticas, coordinar ventanas de escritura o snapshots lógicos.
