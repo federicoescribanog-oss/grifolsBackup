@@ -1,0 +1,306 @@
+{
+  "version": "1.0",
+  "jobs": [
+    {
+      "id": "dc-logicalis-gold-nyc-taxi",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/gold_nyc_taxi",
+        "recursive": true,
+        "excludePatterns": [
+          "(^|/)_delta_log/_commits/"
+        ]
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/gold_nyc_taxi"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-bronze-2009",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/bronze_nyc_taxi/puYear=2009",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/bronze_nyc_taxi/puYear=2009"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-bronze-2010",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/bronze_nyc_taxi/puYear=2010",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/bronze_nyc_taxi/puYear=2010"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-bronze-2011",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/bronze_nyc_taxi/puYear=2011",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/bronze_nyc_taxi/puYear=2011"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-bronze-2012",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/bronze_nyc_taxi/puYear=2012",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/bronze_nyc_taxi/puYear=2012"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-bronze-2013",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/bronze_nyc_taxi/puYear=2013",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/bronze_nyc_taxi/puYear=2013"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-bronze-2014",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/bronze_nyc_taxi/puYear=2014",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/bronze_nyc_taxi/puYear=2014"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-silver-2009",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/silver_nyc_taxi/puYear=2009",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/silver_nyc_taxi/puYear=2009"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-silver-2010",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/silver_nyc_taxi/puYear=2010",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/silver_nyc_taxi/puYear=2010"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-silver-2011",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/silver_nyc_taxi/puYear=2011",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/silver_nyc_taxi/puYear=2011"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-silver-2012",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/silver_nyc_taxi/puYear=2012",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/silver_nyc_taxi/puYear=2012"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-silver-2013",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/silver_nyc_taxi/puYear=2013",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/silver_nyc_taxi/puYear=2013"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    },
+    {
+      "id": "dc-logicalis-silver-2014",
+      "enabled": true,
+      "schedule": "0 2 * * *",
+      "source": {
+        "workspace": "DC Logicalis",
+        "item": "lh_demo_onelake_to_sa",
+        "itemType": "Lakehouse",
+        "path": "Tables/dbo/silver_nyc_taxi/puYear=2014",
+        "recursive": true,
+        "excludePatterns": []
+      },
+      "destination": {
+        "container": "onelake-backup",
+        "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/dbo/silver_nyc_taxi/puYear=2014"
+      },
+      "options": {
+        "overwrite": true,
+        "skipUnchanged": true,
+        "maxWorkers": 8,
+        "dryRun": false
+      }
+    }
+  ]
+}

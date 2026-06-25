@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
-from azure.core.exceptions import ResourceNotFoundError
-from azure.data.tables import TableClient
+from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
+from azure.data.tables import EdmType, EntityProperty, TableClient, UpdateMode
 from azure.identity import DefaultAzureCredential
 
 from onelake_backup.models import BackupJobState, CopyStats
@@ -35,7 +35,10 @@ class StateStore:
             table_name=table_name,
             credential=credential,
         )
-        self._client.create_table_if_not_exists()
+        try:
+            self._client.create_table()
+        except ResourceExistsError:
+            pass
 
     def get_job_state(self, job_id: str) -> BackupJobState:
         try:
@@ -82,4 +85,6 @@ class StateStore:
             "job_id": job_id,
             **values,
         }
-        self._client.upsert_entity(entity=entity, mode="MERGE")
+        if "bytes_copied" in entity:
+            entity["bytes_copied"] = EntityProperty(entity["bytes_copied"], EdmType.INT64)
+        self._client.upsert_entity(entity=entity, mode=UpdateMode.MERGE)

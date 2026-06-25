@@ -1,0 +1,429 @@
+==================================================================
+PROYECTO: BACKUP DE MICROSOFT FABRIC ONELAKE A AZURE BLOB STORAGE
+==================================================================
+Guia completa para explicar el proyecto desde cero.
+
+
+------------------------------------------------------------------
+1. OBJETIVO DEL PROYECTO
+------------------------------------------------------------------
+
+Microsoft Fabric guarda los datos de un Lakehouse en OneLake (su
+storage interno). Si se borra algo por error, hay un problema de
+gobierno, o simplemente se quiere cumplimiento normativo, conviene
+tener una copia de los datos FUERA de Fabric, en un sitio
+independiente.
+
+Este proyecto automatiza eso: copia periodicamente los ficheros de
+las tablas Delta de un Lakehouse de Fabric (OneLake) hacia un
+contenedor de Azure Blob Storage, de forma desatendida, usando una
+Azure Function con Timer Trigger.
+
+OneLake expone un endpoint compatible con ADLS Gen2
+(https://onelake.dfs.fabric.microsoft.com), asi que el codigo no usa
+ninguna API especial de Fabric: lo trata como un Data Lake normal de
+Azure, con las librerias estandar del SDK de Azure.
+
+
+------------------------------------------------------------------
+2. ARQUITECTURA GENERAL
+------------------------------------------------------------------
+
+    +-----------------------+
+    |  Azure Function App   |   <- el "cerebro": ejecuta el codigo Python
+    |  (Timer Trigger)       |
+    +-----------+-----------+
+                | despierta cada N minutos (BACKUP_CONTROLLER_CRON)
+                v
+    +-----------------------+
+    | backup-config.json    |   <- QUE copiar, CUANDO, A DONDE
+    | (Blob: contenedor      |      (workspace, item, path, cron, destino...)
+    |  "config")             |
+    +-----------+-----------+
+                v
+    +-----------------------+
+    | onelakeBackupState     |   <- memoria: ¿ya se ejecuto? ¿cuando? ¿exito?
+    | (Azure Table)          |
+    +-----------+-----------+
+                v
+    +-----------------------+        +-----------------------+
+    |  OneLake (Fabric)      | ---->  |  Blob Storage          |
+    |  Tables/dbo/...        |  copia |  contenedor            |
+    |  (Delta: parquet +     |        |  "onelake-backup"      |
+    |   _delta_log)          |        |                        |
+    +-----------------------+        +-----------------------+
+
+Todo vive en UN UNICO Storage Account (en este proyecto:
+"onelakebackupstorage"), con contenedores/tablas para fines
+distintos:
+  - "config"        -> instrucciones (que copiar y cuando)
+  - "onelake-backup" -> destino de los datos copiados
+  - "onelakeBackupState" (tabla) -> memoria de ejecuciones
+
+
+------------------------------------------------------------------
+3. RECURSOS DE AZURE DESPLEGADOS (manualmente, sin IaC)
+------------------------------------------------------------------
+
+a) Resource Group
+   Contenedor logico de todo lo demas.
+
+b) Storage Account ("onelakebackupstorage")
+   Un unico storage (no se separo el de uso interno de Functions
+   del de negocio, por simplicidad en este despliegue manual).
+   Contiene:
+     - Contenedor "config"          -> backup-config.json
+     - Contenedor "onelake-backup"  -> destino de los backups
+     - Tabla "onelakeBackupState"   -> estado de cada job
+
+c) Function App ("fn-onelake-backup")
+   - Hosting: Flex Consumption (Linux, Python 3.11)
+     (Consumption "Windows" clasico NO soporta Python, por eso se
+     uso Flex Consumption en vez del Consumption simple)
+   - Identidad administrada (System Assigned Managed Identity)
+     activada: permite autenticarse contra Storage y OneLake SIN
+     contraseñas ni claves, usando DefaultAzureCredential().
+
+d) RBAC (permisos) sobre el Storage Account, asignados a la
+   identidad administrada de la Function:
+     - Storage Blob Data Contributor   (leer config, escribir backups)
+     - Storage Table Data Contributor  (leer/escribir estado)
+
+e) Permisos en Microsoft Fabric
+   La identidad administrada de la Function se añadio como
+   Member/Contributor en el workspace de Fabric ("DC Logicalis"),
+   para poder leer el Lakehouse "lh_demo_onelake_to_sa".
+
+f) Application Insights + Log Analytics Workspace (observabilidad)
+   Permiten ver logs en vivo (pestaña "Logs"), historial de
+   invocaciones ("Invocations") y metricas ("Metrics"). No son
+   obligatorios para que la Function funcione, solo para poder
+   depurar y monitorizar.
+
+
+------------------------------------------------------------------
+4. EL CODIGO: QUE HACE CADA FICHERO
+------------------------------------------------------------------
+
+function_app/function_app.py
+  Punto de entrada. Es el Timer Trigger. En cada disparo:
+    1. Carga la configuracion (Settings + ConfigLoader)
+    2. Conecta a OneLake y a la tabla de estado
+    3. Mira que jobs estan "vencidos" (due)
+    4. Elige SOLO EL MAS URGENTE de los vencidos (ver seccion 6)
+    5. Lo ejecuta con el motor de copia (engine.py)
+    6. Guarda el resultado en la tabla de estado
+
+function_app/onelake_backup/config.py
+  - Settings: lee las variables de entorno (App Settings de la
+    Function): URLs de storage, nombres de contenedor/tabla, etc.
+  - ConfigLoader: descarga y parsea el backup-config.json desde el
+    contenedor "config" (o desde fichero local, en desarrollo).
+
+function_app/onelake_backup/models.py
+  Define la estructura de un "job" de backup:
+    - SourceConfig: workspace, item (lakehouse), path dentro del
+      item, filtros include/exclude
+    - DestinationConfig: contenedor y prefix de destino
+    - BackupOptions: overwrite, skipUnchanged, maxWorkers, dryRun
+    - BackupJobState: estado de un job (ultimo exito, ultimo error...)
+    - CopyStats: contadores de una ejecucion (copiados, saltados,
+      fallidos, bytes copiados)
+
+function_app/onelake_backup/scheduler.py
+  La logica de "¿le toca a este job ejecutarse ahora?"
+  Compara el cron del job (ej. "0 2 * * *") contra la ultima vez
+  que tuvo exito. Si el ultimo exito es anterior a la ultima
+  ventana programada, el job esta vencido (due).
+
+function_app/onelake_backup/engine.py
+  El motor real de copia:
+    1. Lista los ficheros de OneLake en la ruta configurada
+    2. Aplica los filtros include/exclude (regex sobre la ruta)
+    3. Para cada fichero: compara contra lo que ya hay en destino
+       (skipUnchanged); si es igual, lo salta; si no, lo copia
+    4. Copia en paralelo usando ThreadPoolExecutor (maxWorkers)
+    5. Guarda metadata en cada blob (job_id, ruta origen, tamaño,
+       fecha de modificacion en OneLake)
+
+function_app/onelake_backup/state.py
+  Lee y escribe el estado de cada job en la tabla Azure
+  "onelakeBackupState". Usa upsert con modo MERGE (solo actualiza
+  los campos que cambian, no borra el resto de la fila).
+
+
+------------------------------------------------------------------
+5. EL FICHERO DE CONFIGURACION (backup-config.json)
+------------------------------------------------------------------
+
+Vive en el contenedor "config" del Storage Account. Es la pieza
+que se puede cambiar SIN redesplegar codigo: para cambiar que se
+copia, basta con editar y volver a subir este JSON.
+
+Estructura de un job:
+{
+  "id": "identificador-unico",
+  "enabled": true,
+  "schedule": "0 2 * * *",       <- cron de 5 o 6 campos (NCRONTAB)
+  "source": {
+    "workspace": "DC Logicalis",
+    "item": "lh_demo_onelake_to_sa",
+    "itemType": "Lakehouse",
+    "path": "Tables/dbo/bronze_nyc_taxi/puYear=2009",
+    "recursive": true,
+    "excludePatterns": ["regex de exclusion"]
+  },
+  "destination": {
+    "container": "onelake-backup",
+    "prefix": "fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/..."
+  },
+  "options": {
+    "overwrite": true,
+    "skipUnchanged": true,
+    "maxWorkers": 8,
+    "dryRun": false
+  }
+}
+
+Placeholders disponibles en "prefix": {workspace} {item} {item_type}
+{job_id} {yyyy} {MM} {dd} {HH} {mm} {run_id}
+
+dryRun: true permite probar el acceso/permisos y CONTAR cuantos
+ficheros se encontrarian, SIN copiar nada de verdad. Es la opcion
+de seguridad para validar antes de mover datos reales.
+
+
+------------------------------------------------------------------
+6. DOS RELOJES DISTINTOS: NO CONFUNDIR
+------------------------------------------------------------------
+
+Hay DOS cron diferentes en el sistema:
+
+a) BACKUP_CONTROLLER_CRON (variable de entorno de la Function)
+   Controla cada cuanto DESPIERTA el controlador para mirar si
+   algo esta pendiente. Es como un "vigilante" frecuente.
+   Formato NCRONTAB de 6 campos: segundo minuto hora dia mes dow
+   Ejemplos:
+     "0 */5 * * * *"  -> cada 5 minutos
+     "0 0 2 * * *"     -> UNA VEZ AL DIA a las 2:00:00 AM
+                          (cuidado: esto NO es "cada 2 minutos")
+
+b) "schedule" dentro de cada job del JSON
+   Controla cada cuanto debe ejecutarse ESE job en concreto
+   (normalmente "0 2 * * *" = diario a las 2 AM).
+
+¿Por que el controlador necesita despertar frecuente si el job
+solo corre una vez al dia? Por RESILIENCIA: si el intento de las
+2:00 AM falla (timeout, blip de red...), el controlador lo vuelve
+a intentar en el siguiente tick, en vez de esperar 24h para
+reintentar. La frecuencia del controlador no es la frecuencia de
+copia, es la frecuencia de "comprobacion y reintento".
+
+
+------------------------------------------------------------------
+7. POR QUE SE PROCESA SOLO 1 JOB POR INVOCACION
+------------------------------------------------------------------
+
+PROBLEMA ENCONTRADO: las tablas de este proyecto tienen MAS DE
+2.000 MILLONES DE FILAS en total (bronze_nyc_taxi y
+silver_nyc_taxi, ~1.000 millones de filas cada una, datos NYC Taxi
+2009-2014, particionadas por puYear y puMonth). Intentar copiarlas
+todas en una sola ejecucion de la Function provoco que la
+plataforma matara la instancia a mitad de proceso (despues de 2
+horas), sin que el codigo pudiera capturar el error (la fila de
+estado se quedo en "Running" para siempre).
+
+SOLUCION ADOPTADA (sin cambiar de plan de hosting, sin añadir
+Azure Data Factory ni Durable Functions):
+
+  1. PARTICIONAR el trabajo en el JSON: en vez de 1 job que cubre
+     toda una tabla, se creo 1 job POR AÑO (puYear) y por tabla.
+     Resultado: 13 jobs en vez de 1 (1 gold + 6 bronze + 6 silver).
+
+  2. MODIFICAR function_app.py para que cada invocacion procese
+     SOLO EL JOB MAS URGENTE (el que lleva mas tiempo sin exito),
+     dejando el resto para los siguientes ticks del controlador.
+
+Con esto, cada ejecucion mueve un volumen acotado y predecible, y
+el conjunto completo se va completando ronda a ronda, tick a tick,
+sin riesgo de que una sola invocacion intente mover demasiado de
+golpe.
+
+TRADE-OFF: con N jobs y un intervalo de T minutos entre ticks, la
+ronda completa tarda aproximadamente (N-1) x T minutos en
+completarse. Ejemplos con 13 jobs:
+  - Intervalo 30 min -> ronda completa en ~6 horas
+  - Intervalo 15 min -> ronda completa en ~3 horas
+  - Intervalo 5 min  -> ronda completa en ~1 hora
+  - Intervalo 2 min  -> ronda completa en ~24 minutos
+
+Si en el futuro se necesita procesar todos los jobs en PARALELO
+(no uno a uno), la alternativa correcta seria migrar a Durable
+Functions (patron Fan-out/Fan-in) o usar un motor de copia masiva
+como Azure Data Factory / Synapse Pipelines (Copy Activity), que
+estan diseñados para mover grandes volumenes con paralelismo
+interno, reintentos y checkpointing automaticos.
+
+
+------------------------------------------------------------------
+8. CICLO DIARIO COMPLETO (UNA VEZ EN PRODUCCION)
+------------------------------------------------------------------
+
+  02:00 AM           -> los 13 jobs se marcan "vencidos" a la vez
+                         (su ultimo exito fue ayer, antes de la
+                         ventana de hoy)
+  02:00 - ~03:00 AM   -> el controlador los procesa uno a uno,
+                         cada N minutos (segun BACKUP_CONTROLLER_CRON)
+  Resto del dia       -> "satisfechos": cada tick solo comprueba
+                         que no hay nada pendiente y termina en
+                         milisegundos, sin tocar OneLake
+  02:00 AM (dia sig.) -> se repite el ciclo
+
+Cada dia se genera un snapshot fresco en:
+  onelake-backup/fabric/{workspace}/{item}/daily/{yyyy}/{MM}/{dd}/...
+
+
+------------------------------------------------------------------
+9. TIPO DE COPIA: SNAPSHOT COMPLETO DIARIO (NO INCREMENTAL)
+------------------------------------------------------------------
+
+El "prefix" de destino incluye la fecha ({yyyy}/{MM}/{dd}), por lo
+que cada dia se escribe en una carpeta NUEVA. Esto significa:
+
+  - Cada dia se hace una COPIA COMPLETA de los datos de ese
+    momento (no solo de lo que cambio)
+  - Dentro del MISMO dia, si el job se reintenta, SI hay logica
+    incremental (skipUnchanged compara tamaño y fecha de
+    modificacion; si coincide, no recopia)
+  - Entre dias distintos, NO hay deduplicacion: cada carpeta de
+    fecha es independiente
+  - VENTAJA: permite recuperar el estado exacto de un dia concreto
+    (snapshots historicos)
+  - DESVENTAJA: el almacenamiento crece cada dia (no se borra nada
+    automaticamente salvo que se configure una lifecycle policy de
+    retencion en el Storage Account)
+
+ALTERNATIVA (no implementada, discutida pero no aplicada):
+  Usar un "prefix" FIJO (sin fecha) + skipUnchanged=true daria una
+  copia INCREMENTAL real: solo se copiarian los ficheros parquet y
+  entradas de _delta_log NUEVOS desde la ultima ejecucion,
+  aprovechando que Delta Lake no modifica ficheros ya escritos
+  (salvo OPTIMIZE/VACUUM). Se perderia el snapshot historico por
+  dia, pero se ahorraria mucho espacio y tiempo.
+
+
+------------------------------------------------------------------
+10. BUGS REALES ENCONTRADOS Y CORREGIDOS EN EL CODIGO
+------------------------------------------------------------------
+
+a) state.py: 'TableClient' object has no attribute
+   'create_table_if_not_exists'
+   Causa: ese metodo existe en TableServiceClient, no en
+   TableClient (cambio entre versiones del SDK de Azure).
+   Fix: usar self._client.create_table() dentro de un
+   try/except ResourceExistsError.
+
+b) state.py: ValueError: Update mode MERGE is not supported
+   Causa: el SDK actual exige pasar el modo como enum
+   (UpdateMode.MERGE), no como string ("MERGE").
+   Fix: importar y usar UpdateMode.MERGE.
+
+c) state.py: TypeError: 8272251214 is too large to be cast to
+   type EdmType.INT32
+   Causa: Azure Table Storage por defecto guarda los enteros de
+   Python como Int32 (limite ~2.147 millones). El campo
+   bytes_copied superaba los 8.000 millones de bytes (~7.7 GB) en
+   una sola particion grande.
+   Fix: envolver bytes_copied explicitamente como
+   EntityProperty(valor, EdmType.INT64) antes de guardarlo.
+
+d) Variable de entorno STATE_TABLE_ACCOUNT_URL con un espacio
+   accidental ("...storage .table.core.windows.net"), causando un
+   error de resolucion DNS. No es bug de codigo, fue un error de
+   tecleo al configurar la Function App.
+
+
+------------------------------------------------------------------
+11. HERRAMIENTAS PARA VALIDAR Y DEPURAR (sin terminal)
+------------------------------------------------------------------
+
+- Function App > Functions > <nombre> > Code + Test > Test/Run
+  Ejecuta la funcion manualmente, ignorando el cron del Timer
+  (pero SIGUE aplicando la logica de "due" del job: si el job ya
+  tuvo exito reciente, Test/Run no hara nada igualmente)
+
+- Function App > Functions > <nombre> > Logs
+  Log stream en vivo (requiere Application Insights vinculado)
+
+- Function App > Functions > <nombre> > Invocations
+  Historial de ejecuciones con duracion y resultado (requiere
+  Application Insights)
+
+- Storage Account > Tables > onelakeBackupState
+  La fuente de verdad: estado real de cada job, errores exactos,
+  contadores de la ultima ejecucion
+
+- Storage Account > Containers > onelake-backup
+  Verificar que los ficheros copiados aparecen con la estructura
+  esperada
+
+- Function App > Development Tools > Advanced Tools (Kudu) >
+  Process Explorer
+  Ver si el proceso Python sigue consumiendo CPU (utill para saber
+  si una ejecucion larga sigue viva o esta realmente colgada)
+
+
+------------------------------------------------------------------
+12. GLOSARIO RAPIDO
+------------------------------------------------------------------
+
+OneLake          Storage interno de Microsoft Fabric, compatible
+                 con la API de ADLS Gen2.
+Lakehouse        Tipo de item de Fabric que combina almacenamiento
+                 de ficheros (Files) y tablas (Tables, formato
+                 Delta).
+Delta Lake       Formato de tabla que guarda los datos en ficheros
+                 Parquet inmutables + un log de transacciones
+                 (_delta_log) que registra cada cambio.
+Managed Identity Identidad de Azure asociada a un recurso (en este
+                 caso, la Function App) que permite autenticarse
+                 sin contraseñas ni claves.
+Timer Trigger    Tipo de Azure Function que se ejecuta segun una
+                 expresion cron, en vez de por una peticion HTTP.
+NCRONTAB         Formato de expresion cron de Azure Functions, con
+                 6 campos: segundo minuto hora dia mes dia-semana.
+Tick             Cada vez que el Timer Trigger se dispara segun su
+                 cron.
+Job (en este     Una unidad de configuracion de backup: de donde
+proyecto)        viene, a donde va, con que opciones y con que
+                 periodicidad.
+dryRun           Modo de prueba que solo cuenta ficheros, sin
+                 copiar nada de verdad.
+skipUnchanged    Opcion que evita recopiar un fichero si ya existe
+                 en destino con el mismo tamaño y fecha.
+
+
+------------------------------------------------------------------
+13. ESTADO ACTUAL DEL DESPLIEGUE (a fecha de este documento)
+------------------------------------------------------------------
+
+[X] Resource Group creado
+[X] Storage Account + contenedores (config, onelake-backup) + tabla
+    (onelakeBackupState) creados
+[X] Function App (Flex Consumption, Linux, Python 3.11) creada
+[X] Identidad administrada activada
+[X] RBAC (Blob + Table Data Contributor) asignado
+[X] Permisos en Fabric concedidos (workspace "DC Logicalis")
+[X] Application Insights + Log Analytics vinculados
+[X] Codigo publicado, con 3 bugs reales corregidos
+[X] backup-config.json con 13 jobs particionados por tabla/año
+[X] function_app.py modificado para procesar 1 job por tick
+[X] Validado: gold_nyc_taxi copiado con exito
+[X] Validado: bronze_nyc_taxi puYear=2009 copiado con exito (tras
+    arreglar el bug de Int64)
+[ ] Pendiente: completar la ronda de las 13 particiones
+[ ] Pendiente: decidir el valor final de BACKUP_CONTROLLER_CRON
+    para produccion (recomendado: cada 5 minutos)
+[ ] Pendiente (opcional, no urgente): decidir si se mantiene el
+    esquema de snapshot diario completo, o se migra a un prefix
+    fijo con copia incremental real
