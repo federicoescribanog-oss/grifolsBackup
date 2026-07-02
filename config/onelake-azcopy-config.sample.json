@@ -1,9 +1,14 @@
 {
-  "version": "2.0",
+  "version": "3.0",
   "settings": {
-    "statePath": "Files/onelake_backup/state",
-    "auditPath": "Files/onelake_backup/audit",
-    "description": "Configuracion de backups OneLake workspace -> ADLS Gen2 ejecutados por Fabric Spark notebooks"
+    "description": "Backups OneLake workspace -> ADLS Gen2 ejecutados con AzCopy",
+    "recommendedOrchestrators": [
+      "Azure DevOps scheduled pipeline",
+      "Azure Container Apps Job",
+      "Azure Automation Hybrid Worker",
+      "ADF Custom Activity",
+      "cron en VM controlada"
+    ]
   },
   "jobs": [
     {
@@ -20,14 +25,18 @@
         "path": ""
       },
       "destination": {
-        "pathTemplate": "abfss://fabric-onelake-backups@<storage-account>.dfs.core.windows.net/fabric-workspaces/{workspace}/daily/{yyyy}/{MM}/{dd}"
+        "urlTemplate": "https://<storage-account>.dfs.core.windows.net/fabric-onelake-backups/fabric-workspaces/{workspace_url}/daily/{yyyy}/{MM}/{dd}"
       },
       "copy": {
         "overwrite": true,
         "dryRun": false,
-        "collectStats": false,
         "includePatterns": [],
-        "excludePatterns": []
+        "excludePatterns": [],
+        "includeRegex": [],
+        "excludeRegex": [],
+        "extraArgs": [
+          "--log-level=INFO"
+        ]
       }
     },
     {
@@ -45,21 +54,25 @@
         "path": ""
       },
       "destination": {
-        "pathTemplate": "abfss://fabric-onelake-backups@<storage-account>.dfs.core.windows.net/fabric-workspaces/{workspace}/weekly/{run_id}"
+        "urlTemplate": "https://<storage-account>.dfs.core.windows.net/fabric-onelake-backups/fabric-workspaces/{workspace_url}/weekly/{run_id}"
       },
       "copy": {
         "overwrite": true,
         "dryRun": false,
-        "collectStats": true,
         "includePatterns": [],
-        "excludePatterns": [
+        "excludePatterns": [],
+        "includeRegex": [],
+        "excludeRegex": [
           "(^|/)tmp/",
           "(^|/)__temporary/"
+        ],
+        "extraArgs": [
+          "--log-level=INFO"
         ]
       }
     },
     {
-      "id": "dc-logicalis-access-dry-run",
+      "id": "dc-logicalis-manual-dry-run",
       "enabled": false,
       "schedule": {
         "type": "manual"
@@ -71,14 +84,18 @@
         "path": ""
       },
       "destination": {
-        "pathTemplate": "abfss://fabric-onelake-backups@<storage-account>.dfs.core.windows.net/dry-run/{workspace}/{run_id}"
+        "urlTemplate": "https://<storage-account>.dfs.core.windows.net/fabric-onelake-backups/dry-run/{workspace_url}/{run_id}"
       },
       "copy": {
         "overwrite": false,
         "dryRun": true,
-        "collectStats": true,
         "includePatterns": [],
-        "excludePatterns": []
+        "excludePatterns": [],
+        "includeRegex": [],
+        "excludeRegex": [],
+        "extraArgs": [
+          "--log-level=INFO"
+        ]
       }
     }
   ]

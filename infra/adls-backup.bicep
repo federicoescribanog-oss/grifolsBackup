@@ -16,8 +16,8 @@ param configContainerName string = 'fabric-onelake-config'
 @description('Container for optional exported audit/state data outside Fabric.')
 param auditContainerName string = 'fabric-onelake-audit'
 
-@description('Optional Microsoft Entra principal id used by Fabric workspace identity, service principal, or managed identity. Leave empty to skip RBAC assignment.')
-param fabricPrincipalId string = ''
+@description('Optional Microsoft Entra principal id used by the AzCopy runner service principal or managed identity. Leave empty to skip RBAC assignment.')
+param azcopyPrincipalId string = ''
 
 @description('Backup retention in days for lifecycle policy. Set to 0 to disable deletion policy.')
 @minValue(0)
@@ -104,12 +104,12 @@ resource backupLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2
   }
 }
 
-resource fabricStorageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(fabricPrincipalId)) {
-  name: guid(backupStorage.id, fabricPrincipalId, blobDataContributorRoleId)
+resource azcopyStorageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(azcopyPrincipalId)) {
+  name: guid(backupStorage.id, azcopyPrincipalId, blobDataContributorRoleId)
   scope: backupStorage
   properties: {
     roleDefinitionId: blobDataContributorRoleId
-    principalId: fabricPrincipalId
+    principalId: azcopyPrincipalId
     principalType: 'ServicePrincipal'
   }
 }

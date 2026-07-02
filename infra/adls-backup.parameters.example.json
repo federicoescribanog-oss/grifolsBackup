@@ -20,7 +20,7 @@
     "auditContainerName": {
       "value": "fabric-onelake-audit"
     },
-    "fabricPrincipalId": {
+    "azcopyPrincipalId": {
       "value": ""
     },
     "backupRetentionDays": {
