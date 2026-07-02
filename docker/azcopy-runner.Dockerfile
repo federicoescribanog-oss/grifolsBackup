@@ -1,7 +1,7 @@
-FROM python:3.12-slim
+FROM debian:bookworm-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl tar \
+    && apt-get install -y --no-install-recommends bash ca-certificates curl jq tar \
     && rm -rf /var/lib/apt/lists/* \
     && curl -L https://aka.ms/downloadazcopy-v10-linux -o /tmp/azcopy.tar.gz \
     && mkdir -p /tmp/azcopy \
@@ -10,9 +10,9 @@ RUN apt-get update \
     && rm -rf /tmp/azcopy /tmp/azcopy.tar.gz
 
 WORKDIR /app
-COPY scripts/run_onelake_azcopy_backup.py /app/scripts/run_onelake_azcopy_backup.py
+COPY scripts/run_onelake_azcopy_backup.sh /app/scripts/run_onelake_azcopy_backup.sh
 COPY config/onelake-azcopy-config.sample.json /app/config/onelake-azcopy-config.sample.json
-RUN mkdir -p /app/state /app/audit && chmod +x /app/scripts/run_onelake_azcopy_backup.py
+RUN mkdir -p /app/state /app/audit && chmod +x /app/scripts/run_onelake_azcopy_backup.sh
 
-ENTRYPOINT ["python", "/app/scripts/run_onelake_azcopy_backup.py"]
+ENTRYPOINT ["/app/scripts/run_onelake_azcopy_backup.sh"]
 CMD ["--config", "/app/config/onelake-azcopy-config.sample.json"]

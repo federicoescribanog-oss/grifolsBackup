@@ -15,8 +15,8 @@ Orquestador
   - cron en VM controlada
         |
         v
-Runner Python stdlib
-  - lee configuracion JSON
+Runner Bash
+  - lee configuracion JSON con jq
   - evalua schedule por workspace
   - mantiene estado JSON y auditoria JSONL
   - construye comandos AzCopy
@@ -105,13 +105,13 @@ infra/
   adls-backup.bicep                        # IaC para ADLS Gen2 destino
   adls-backup.parameters.example.json
 docker/
-  azcopy-runner.Dockerfile                 # Imagen portable con Python + AzCopy
+  azcopy-runner.Dockerfile                 # Imagen portable con Bash + jq + AzCopy
 scripts/
   deploy-adls.sh                           # Despliega ADLS Gen2 destino
   install-azcopy-linux.sh                  # Instala AzCopy localmente en Linux
-  run_onelake_azcopy_backup.py             # Runner principal
+  run_onelake_azcopy_backup.sh             # Runner principal en shell script
   upload-config-to-adls.sh                 # Sube config a ADLS si se desea
-  validate-config.py                       # Valida configuracion JSON
+  validate-config.sh                       # Valida configuracion JSON
 tests/
   test_config_schema.py
   test_azcopy_runner.py
@@ -138,6 +138,16 @@ El mismo principal debe tener sobre el storage destino:
 - ACLs compatibles si el contenedor/directorio usa ACLs POSIX de ADLS Gen2.
 
 La plantilla Bicep permite informar `azcopyPrincipalId` para asignar el rol sobre el storage destino.
+
+## Prerrequisitos del runner
+
+El runner operativo es un shell script y requiere:
+
+- `bash`
+- `jq`
+- `azcopy` para ejecucion real
+
+En modo plan-only no ejecuta AzCopy, pero si necesita `jq` para leer la configuracion.
 
 ## Autenticacion con AzCopy
 
@@ -266,9 +276,9 @@ azcopy copy \
 El modo por defecto no ejecuta AzCopy; solo imprime el comando que lanzaria y anade `--dry-run`.
 
 ```bash
-python3 scripts/validate-config.py config/onelake-azcopy-config.sample.json
+./scripts/validate-config.sh config/onelake-azcopy-config.sample.json
 
-python3 scripts/run_onelake_azcopy_backup.py \
+./scripts/run_onelake_azcopy_backup.sh \
   --config config/onelake-azcopy-config.sample.json \
   --job-ids dc-logicalis-workspace-daily \
   --force-run
@@ -279,7 +289,7 @@ python3 scripts/run_onelake_azcopy_backup.py \
 Asegurate de reemplazar `<storage-account>` en la configuracion. Despues ejecuta:
 
 ```bash
-python3 scripts/run_onelake_azcopy_backup.py \
+./scripts/run_onelake_azcopy_backup.sh \
   --config config/onelake-azcopy-config.prod.json \
   --state state/onelake-azcopy-state.prod.json \
   --audit audit/onelake-azcopy-audit.prod.jsonl \
@@ -301,7 +311,7 @@ Cambia en el JSON:
 Ejecuta:
 
 ```bash
-python3 scripts/run_onelake_azcopy_backup.py \
+./scripts/run_onelake_azcopy_backup.sh \
   --config config/onelake-azcopy-config.prod.json \
   --state state/onelake-azcopy-state.prod.json \
   --audit audit/onelake-azcopy-audit.prod.jsonl \
@@ -421,9 +431,8 @@ El runner los traduce a:
 ## Validacion local del repositorio
 
 ```bash
-python3 scripts/validate-config.py config/onelake-azcopy-config.sample.json
+./scripts/validate-config.sh config/onelake-azcopy-config.sample.json
 python3 -m unittest discover -s tests
-python3 -m py_compile scripts/run_onelake_azcopy_backup.py scripts/validate-config.py
 python3 -m json.tool config/onelake-azcopy-config.sample.json
 python3 -m json.tool infra/adls-backup.parameters.example.json
 ```
