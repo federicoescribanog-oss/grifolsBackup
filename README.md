@@ -2,7 +2,7 @@
 
 Solucion de referencia para respaldar workspaces completos de Microsoft Fabric OneLake hacia ADLS Gen2 usando AzCopy como motor de copia.
 
-El objetivo es replicar de forma automatizada lo que haria un usuario al abrir OneLake Explorer, entrar en un workspace, seleccionar todas las carpetas/items visibles y copiarlas hacia una carpeta de ADLS Gen2.
+El objetivo es replicar de forma automatizada lo que haria un usuario al abrir OneLake Explorer, seleccionar una carpeta de workspace como `DC Logicalis` y copiarla recursivamente a una carpeta de ADLS Gen2. No se interpreta si lo que hay dentro es un Lakehouse, Warehouse, Notebook, Pipeline u otro tipo de item: se copia la carpeta completa.
 
 ## Arquitectura recomendada
 
@@ -34,7 +34,7 @@ AzCopy hace la transferencia pesada. El runner solo resuelve configuracion, peri
 
 ## Que copia exactamente
 
-Cada job se define a nivel de workspace:
+Cada job se define a nivel de carpeta de workspace. La unidad de copia es la carpeta del workspace completa:
 
 ```json
 {
@@ -56,10 +56,6 @@ Cada job se define a nivel de workspace:
   "copy": {
     "overwrite": true,
     "dryRun": false,
-    "includePatterns": [],
-    "excludePatterns": [],
-    "includeRegex": [],
-    "excludeRegex": [],
     "extraArgs": ["--log-level=INFO"]
   }
 }
@@ -71,7 +67,7 @@ Con `source.path` vacio, el origen es la raiz del workspace OneLake:
 https://onelake.dfs.fabric.microsoft.com/DC%20Logicalis
 ```
 
-AzCopy copia de forma recursiva todo lo que cuelga debajo:
+AzCopy copia de forma recursiva todo lo que cuelga debajo, sin evaluar extensiones ni tipos de Fabric:
 
 ```text
 DC Logicalis/
@@ -398,32 +394,24 @@ Manual:
 
 Los jobs manuales solo se ejecutan con `--force-run` o `forceRun: true` en el job.
 
-## Filtros
+## Alcance de copia
 
-AzCopy soporta filtros propios. En la configuracion:
+El alcance profesional definido para esta entrega es copia completa de la carpeta de workspace. Por eso el JSON de ejemplo no incluye filtros por extension, patron o tipo de item.
 
-```json
-"copy": {
-  "includePatterns": ["*.parquet"],
-  "excludePatterns": ["*.tmp"],
-  "includeRegex": [],
-  "excludeRegex": ["(^|/)tmp/", "(^|/)__temporary/"]
-}
+El comando generado es deliberadamente simple:
+
+```bash
+azcopy copy "https://onelake.dfs.fabric.microsoft.com/<workspace>" "https://<storage>.dfs.core.windows.net/<container>/<prefijo>" --recursive=true --from-to=BlobFSBlobFS
 ```
 
-El runner los traduce a:
-
-- `--include-pattern`
-- `--exclude-pattern`
-- `--include-regex`
-- `--exclude-regex`
+Si en el futuro el cliente pidiera exclusiones, se podrian anadir argumentos avanzados de AzCopy, pero no forman parte del flujo base porque el requisito actual es copiar la carpeta del workspace completa.
 
 ## Consideraciones importantes
 
 - Probar primero `azcopy list` sobre OneLake. Si no lista, el problema es permisos o URL del workspace.
 - Para workspaces con espacios, el runner URL-encodea automaticamente `workspaceReference`.
 - Si el workspace cambia de nombre, usar un identificador estable en `workspaceReference`.
-- AzCopy copia ficheros/carpetas expuestos por OneLake; no versiona semanticamente definiciones de Fabric via REST API.
+- AzCopy copia ficheros/carpetas expuestos por OneLake tal como estan bajo la carpeta del workspace; no identifica ni trata distinto `.Lakehouse`, `.Warehouse`, `.SynapseNotebook`, `.Pipeline`, etc.
 - Para datos Delta activos, coordinar ventanas de copia si se requiere consistencia fuerte.
 - Para grandes volumenes, ejecutar por workspace y evitar mezclar todos los dominios en un unico job.
 - El runner mantiene estado local JSON. En productivo, ubicar `--state` y `--audit` en un path persistente del runner/orquestador.

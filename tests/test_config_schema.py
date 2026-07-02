@@ -30,6 +30,14 @@ class AzCopyConfigSchemaTests(unittest.TestCase):
         for job in self.config["jobs"]:
             self.assertIn(job["schedule"]["type"], supported)
 
+    def test_sample_jobs_do_not_filter_workspace_contents(self):
+        for job in self.config["jobs"]:
+            copy_config = job["copy"]
+            self.assertNotIn("includePatterns", copy_config)
+            self.assertNotIn("excludePatterns", copy_config)
+            self.assertNotIn("includeRegex", copy_config)
+            self.assertNotIn("excludeRegex", copy_config)
+
 
 if __name__ == "__main__":
     unittest.main()

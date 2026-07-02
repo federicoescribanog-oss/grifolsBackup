@@ -1,7 +1,7 @@
 {
   "version": "3.0",
   "settings": {
-    "description": "Backups OneLake workspace -> ADLS Gen2 ejecutados con AzCopy",
+    "description": "Backups de carpetas de workspace OneLake -> ADLS Gen2 ejecutados con AzCopy de forma recursiva sin interpretar tipos de item",
     "recommendedOrchestrators": [
       "Azure DevOps scheduled pipeline",
       "Azure Container Apps Job",
@@ -30,10 +30,6 @@
       "copy": {
         "overwrite": true,
         "dryRun": false,
-        "includePatterns": [],
-        "excludePatterns": [],
-        "includeRegex": [],
-        "excludeRegex": [],
         "extraArgs": [
           "--log-level=INFO"
         ]
@@ -59,13 +55,6 @@
       "copy": {
         "overwrite": true,
         "dryRun": false,
-        "includePatterns": [],
-        "excludePatterns": [],
-        "includeRegex": [],
-        "excludeRegex": [
-          "(^|/)tmp/",
-          "(^|/)__temporary/"
-        ],
         "extraArgs": [
           "--log-level=INFO"
         ]
@@ -89,10 +78,6 @@
       "copy": {
         "overwrite": false,
         "dryRun": true,
-        "includePatterns": [],
-        "excludePatterns": [],
-        "includeRegex": [],
-        "excludeRegex": [],
         "extraArgs": [
           "--log-level=INFO"
         ]
