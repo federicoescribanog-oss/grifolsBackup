@@ -1,0 +1,33 @@
+{
+  "version": "2.0",
+  "settings": {
+    "statePath": "Files/onelake_backup/state",
+    "auditPath": "Files/onelake_backup/audit",
+    "description": "Backup tablas OneLake DC Logicalis -> ADLS Gen2 onelakebackupstoragehns"
+  },
+  "jobs": [
+    {
+      "id": "dc-logicalis-nyc-taxi-tables-manual",
+      "enabled": true,
+      "schedule": {
+        "type": "manual"
+      },
+      "source": {
+        "workspace": "DC Logicalis",
+        "workspaceReference": "86884344-af16-4e78-b456-1a18af966811",
+        "workspaceAlias": "dc-logicalis",
+        "path": "1b3eac18-e011-4784-82e0-0b7ab9495445/Tables/dbo"
+      },
+      "destination": {
+        "pathTemplate": "abfss://onelake-backup-spark@onelakebackupstoragehns.dfs.core.windows.net/fabric-workspaces/{workspace}/daily/{yyyy}/{MM}/{dd}"
+      },
+      "copy": {
+        "overwrite": true,
+        "dryRun": false,
+        "collectStats": true,
+        "includePatterns": [],
+        "excludePatterns": []
+      }
+    }
+  ]
+}
